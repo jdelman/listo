@@ -34,6 +34,7 @@ for (const kind of ["album", "track"] as const) {
       availability, createdAt: "", updatedAt: "", revision: 1,
     }, new AbortController().signal);
     assert.equal(result.category, kind);
+    assert.equal(result.title, kind === "album" ? "The Band - Record" : "Record");
     assert.equal(result.specs.spotifyUrl, `https://open.spotify.com/${kind}/${id}`);
     assert.equal(result.specs.artist, "The Band");
   });

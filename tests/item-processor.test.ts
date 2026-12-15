@@ -135,9 +135,15 @@ test("leaves enrichment unsaved when an access block has no usable alternate sou
   );
 });
 
-test("finds a Spotify album for a music note and saves enrichment without cover art", async () => {
+test("enriches a classified music note with the Spotify album title and cover", async () => {
   const spotifyUrl = "https://open.spotify.com/album/46VoobaZCtFPReElOHFEqq";
+  const cover = "https://i.scdn.co/image/juju";
   const fetcher: typeof fetch = async (url, init) => {
+    if (url === "https://api.spotify.com/v1/albums/46VoobaZCtFPReElOHFEqq?market=US") {
+      return Response.json({ name: "JuJu", artists: [{ name: "Wayne Shorter", id: "artist" }], images: [{ url: cover }] });
+    }
+    if (url === cover) return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+    if (new URL(String(url)).hostname === "itunes.apple.com") return Response.json({ results: [] });
     assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
     const body = JSON.parse(String(init?.body));
     if (!body.tools) return completion(enrichment({ category: "album", thumbnailUrl: null }));
@@ -148,10 +154,34 @@ test("finds a Spotify album for a music note and saves enrichment without cover 
       { type: "url_citation", url_citation: { url: spotifyUrl, content: "JuJu, an album by Wayne Shorter", uncited: true } },
     ] } }] });
   };
-  const result = await new ItemEnrichmentProcessor({ apiKey: "test", fetch: fetcher })
-    .process({ ...baseItem, title: "Wayne Shorter - Juju" }, new AbortController().signal);
+  const result = await new ItemEnrichmentProcessor({
+    apiKey: "test", spotifyAccessToken: "fake", fetch: fetcher,
+    storage: { put: async () => "/thumbnails/juju.png" },
+  }).process({ ...baseItem, title: "Wayne Shorter - Juju" }, new AbortController().signal);
   assert.equal(result.specs.spotifyUrl, spotifyUrl);
   assert.equal(result.category, "album");
+  assert.equal(result.title, "Wayne Shorter - JuJu");
+  assert.equal(result.specs.title, "JuJu");
+  assert.equal(result.specs.artist, "Wayne Shorter");
+  assert.equal(result.specs.thumbnailUrl, "/thumbnails/juju.png");
+});
+
+test("formats a classified album using known credits when Spotify has no match", async () => {
+  const result = await new ItemEnrichmentProcessor({
+    apiKey: "test", spotifyAccessToken: "fake",
+    fetch: async (url, init) => {
+      if (new URL(String(url)).hostname === "api.spotify.com") return Response.json({ albums: { items: [] } });
+      const body = JSON.parse(String(init?.body));
+      if (body.tools) return Response.json({ choices: [{ message: { content: "NONE", annotations: [] } }] });
+      return completion(enrichment({
+        category: "album", thumbnailUrl: null,
+        specs: { ...enrichment().specs, name: "Quiet Nights", attributes: [{ name: "artist", value: "Miles Davis" }] },
+      }));
+    },
+  }).process({ ...baseItem, title: "Quiet Nights" }, new AbortController().signal);
+  assert.equal(result.title, "Miles Davis - Quiet Nights");
+  assert.equal(result.specs.title, "Quiet Nights");
+  assert.equal(result.specs.artist, "Miles Davis");
   assert.equal(result.specs.thumbnailUrl, undefined);
 });
 

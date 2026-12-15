@@ -79,8 +79,9 @@ export async function enrichSpotifyMusic(
   if (!result.name || !Array.isArray(result.artists)) throw new Error("Spotify returned incomplete music metadata");
   const spotifyUrl = `https://open.spotify.com/${kind}/${sourceId}`;
   const release = kind === "album" ? result : result.album;
-  const artists = result.artists.map(({ name }) => name).filter(Boolean);
+  const artists = result.artists.map(({ name }) => name.trim()).filter(Boolean);
   const artist = artists.join(", ");
+  if (kind === "album" && !artist) throw new Error("Spotify returned no artist for this album");
   const yearText = release?.release_date?.match(/^\d{4}/)?.[0];
   const year = yearText ? Number(yearText) : undefined;
   const query = [result.name, artists[0]].filter(Boolean).join(" ");
@@ -127,7 +128,7 @@ export async function enrichSpotifyMusic(
     year ? `released in ${year}` : undefined].filter(Boolean);
   const summary = item.description.trim() || (details.length ? `${details.join(", ")}.` : result.name);
   return {
-    title: result.name, summary, category: kind, tags,
+    title: kind === "album" ? `${artist} - ${result.name}` : result.name, summary, category: kind, tags,
     specs: {
       spotifyUrl, appleMusicUrl, youtubeUrl, thumbnailUrl: thumbnailUrl ?? item.metadata.thumbnailUrl, year,
       title: result.name, artist, artists, platform: "spotify", platformId: sourceId, trackName: kind === "track" ? result.name : undefined,

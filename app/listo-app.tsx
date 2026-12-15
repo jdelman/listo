@@ -352,7 +352,8 @@ function ItemCard({ item, job, onOpen, onEdit, controls, draggable, onDragStart,
   const music = item.type === "album" || item.type === "track";
   const spotifySearch = music && !spotifyUrl ? `https://open.spotify.com/search/${encodeURIComponent(item.title)}` : undefined;
   const appleMusicUrl = music ? serviceLink(item.metadata.appleMusicUrl, "https://music.apple.com") : undefined;
-  const musicQuery = [item.title, item.metadata.artist].filter(Boolean).join(" ");
+  const musicTitle = item.type === "album" ? item.metadata.title ?? item.title : item.title;
+  const musicQuery = [musicTitle, item.metadata.artist].filter(Boolean).join(" ");
   const appleSearch = music && !appleMusicUrl && item.metadata.artist
     ? `https://music.apple.com/us/search?term=${encodeURIComponent(musicQuery)}` : undefined;
   const youtubeVideo = item.type === "track" ? serviceLink(item.metadata.youtubeUrl, "https://www.youtube.com") : undefined;
