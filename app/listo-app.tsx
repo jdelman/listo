@@ -7,10 +7,11 @@ import { classify, hostname, mediaPlatform, youtubeId } from "@/lib/capture";
 import { exportList } from "@/lib/export";
 import { uploadedItemImage } from "@/lib/item-image";
 import { textLinks } from "@/lib/links";
+import { itemSortFields, listSortFields, sortByField } from "@/lib/list-sort";
 import { Screen, screenFromUrl, urlForScreen } from "@/lib/routes";
 import { spotifyMusicUrl } from "@/lib/spotify";
 import { useListoStore } from "@/lib/store";
-import { ITEM_LABELS, ITEM_TYPES, MEASUREMENT_PRESETS, Item, ItemMetadata, List, Measurement, ProcessingJob, splitTags, uid } from "@/lib/types";
+import { ITEM_LABELS, ITEM_TYPES, MEASUREMENT_PRESETS, Item, ItemMetadata, List, Measurement, ProcessingJob, itemAvailabilityLabel, splitTags, uid } from "@/lib/types";
 
 import { usePageTitle } from "@/app/components/use-page-title";
 import { TagInput } from "@/app/components/tag-input";
@@ -74,7 +75,12 @@ function ListsScreen({ store, screen, navigate, openList }: { store: ReturnType<
   const showForm = Boolean(screen.creating);
   const [tag, setTag] = useState(screen.tag ?? "");
   const allTags = [...new Set(store.db.lists.flatMap((list) => list.tags))].sort();
-  const lists = tag ? store.db.lists.filter((list) => list.tags.includes(tag)) : store.db.lists;
+  const itemCounts = new Map<string, number>();
+  for (const { listId } of store.db.listItems) itemCounts.set(listId, (itemCounts.get(listId) ?? 0) + 1);
+  const fields = listSortFields(itemCounts);
+  const sortField = fields.find((field) => field.key === screen.sort);
+  const filtered = tag ? store.db.lists.filter((list) => list.tags.includes(tag)) : store.db.lists;
+  const lists = sortByField(filtered, sortField, screen.descending);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,10 +97,14 @@ function ListsScreen({ store, screen, navigate, openList }: { store: ReturnType<
       <TagInput options={tagOptions(store)} />
       <div className="actions"><button className="primary" type="submit">Create list</button><button type="button" onClick={() => navigate({ ...screen, creating: false }, true)}>Cancel</button></div>
     </form>}
-    {allTags.length > 0 && <label className="inline-filter">Filter by tag <select value={tag} onChange={(event) => { setTag(event.target.value); navigate({ ...screen, tag: event.target.value || undefined }, true); }}><option value="">All tags</option>{allTags.map((value) => <option key={value}>{value}</option>)}</select></label>}
+    <div className="toolbar">
+      {allTags.length > 0 && <label>Filter by tag<select value={tag} onChange={(event) => { setTag(event.target.value); navigate({ ...screen, tag: event.target.value || undefined }, true); }}><option value="">All tags</option>{allTags.map((value) => <option key={value}>{value}</option>)}</select></label>}
+      <SortControls fields={fields} selected={sortField?.key} descending={screen.descending} defaultLabel="Default order"
+        onChange={(sort, descending) => window.history.replaceState(null, "", urlForScreen({ ...screen, sort, descending }))} />
+    </div>
     <div className="list-grid">
       {lists.map((list) => {
-        const count = store.db.listItems.filter((entry) => entry.listId === list.id).length;
+        const count = itemCounts.get(list.id) ?? 0;
         return <div className="list-tile" key={list.id}>
           {list.metadata?.thumbnailUrl && <UploadedImage src={list.metadata.thumbnailUrl} alt={list.title} />}<strong><button className="title-button" onClick={() => openList(list.id)}>{list.title}</button></strong><span>{linkify(list.description || "No description")}</span><span>{count} {count === 1 ? "item" : "items"} · Updated {formatDate(list.updatedAt)}</span>
           <TagRow tags={list.tags} />
@@ -114,7 +124,11 @@ function ListScreen({ store, screen, navigate, flash }: { store: ReturnType<type
   const activeList = list;
   const placements = store.db.listItems.filter((entry) => entry.listId === listId).sort((a, b) => a.position - b.position);
   const items = placements.map((entry) => store.db.items.find((item) => item.id === entry.itemId)).filter((item): item is Item => Boolean(item));
-  const visible = filter ? items.filter((item) => searchable(item).includes(filter.toLowerCase())) : items;
+  const fields = itemSortFields(items, screen.sort);
+  const sortField = fields.find((field) => field.key === screen.sort);
+  const ordered = sortByField(items, sortField, screen.descending);
+  const visible = filter ? ordered.filter((item) => searchable(item).includes(filter.toLowerCase())) : ordered;
+  const canReorder = !filter && !sortField;
 
   async function refreshAllItems() {
     setRefreshing(true);
@@ -140,15 +154,23 @@ function ListScreen({ store, screen, navigate, flash }: { store: ReturnType<type
       <label>Title<input name="title" defaultValue={list.title} required /></label><label>Description<input name="description" defaultValue={list.description} /></label>
       <TagInput key={list.id} options={tagOptions(store)} defaultValue={list.tags} /><label>View<select name="view" defaultValue={list.defaultView}>{["list", "grid", "compact", "gallery", "playlist", "document", "table"].map((mode) => <option key={mode}>{mode}</option>)}</select></label>
       <div className="actions"><button className="primary">Save</button><button type="button" onClick={() => navigate({ ...screen, editing: false }, true)}>Cancel</button></div>
-    </form> : <div className="page-heading"><div><h1>{list.title}</h1>{list.metadata?.thumbnailUrl && <UploadedImage src={list.metadata.thumbnailUrl} alt={list.title} />}<p>{linkify(list.description)}</p><TagRow tags={list.tags} /></div><div className="actions"><button onClick={() => navigate({ ...screen, editing: true })}>Edit list</button><button onClick={() => exportList(list, items)}>Export HTML</button><button type="button" disabled={refreshing || items.length === 0} onClick={refreshAllItems}>{refreshing ? "Queuing refresh…" : "Refresh all items"}</button>{list.id !== "inbox" && <button className="danger" onClick={() => { if (confirm("Delete this list? Its items will remain in other lists.")) { store.deleteList(list.id); navigate({ name: "lists" }); } }}>Delete list</button>}</div></div>}
-    <div className="toolbar"><button className="primary" onClick={() => navigate({ name: "quick", destinationListId: list.id })}>Add an item</button><label>Search this list<input value={filter} onChange={(event) => { setFilter(event.target.value); navigate({ ...screen, query: event.target.value || undefined }, true); }} /></label><label>View<select value={list.defaultView} onChange={(event) => store.updateList(list.id, { defaultView: event.target.value as List["defaultView"] })}>{["list", "grid", "compact", "gallery", "playlist", "document", "table"].map((mode) => <option key={mode} value={mode}>{mode === "grid" ? "Grid" : mode}</option>)}</select></label><span>{items.length} items</span></div>
+    </form> : <div className="page-heading"><div><h1>{list.title}</h1>{list.metadata?.thumbnailUrl && <UploadedImage src={list.metadata.thumbnailUrl} alt={list.title} />}<p>{linkify(list.description)}</p><TagRow tags={list.tags} /></div><div className="actions"><button onClick={() => navigate({ ...screen, editing: true })}>Edit list</button><button onClick={() => exportList(list, ordered)}>Export HTML</button><button type="button" disabled={refreshing || items.length === 0} onClick={refreshAllItems}>{refreshing ? "Queuing refresh…" : "Refresh all items"}</button>{list.id !== "inbox" && <button className="danger" onClick={() => { if (confirm("Delete this list? Its items will remain in other lists.")) { store.deleteList(list.id); navigate({ name: "lists" }); } }}>Delete list</button>}</div></div>}
+    <div className="toolbar">
+      <button className="primary" onClick={() => navigate({ name: "quick", destinationListId: list.id })}>Add an item</button>
+      <label>Search this list<input value={filter} onChange={(event) => { setFilter(event.target.value); navigate({ ...screen, query: event.target.value || undefined }, true); }} /></label>
+      <label>View<select value={list.defaultView} onChange={(event) => store.updateList(list.id, { defaultView: event.target.value as List["defaultView"] })}>{["list", "grid", "compact", "gallery", "playlist", "document", "table"].map((mode) => <option key={mode} value={mode}>{mode === "grid" ? "Grid" : mode}</option>)}</select></label>
+      <SortControls fields={fields} selected={sortField?.key} descending={screen.descending} defaultLabel="Manual order"
+        onChange={(sort, descending) => window.history.replaceState(null, "", urlForScreen({ ...screen, sort, descending }))} />
+      <span>{items.length} items</span>
+    </div>
     {visible.length === 0 ? <div className="empty"><p>{items.length ? "Nothing matches that search." : "This list is empty."}</p><button onClick={() => navigate({ name: "quick", destinationListId: list.id })}>Add the first item</button></div> : <div className={`items view-${list.defaultView}`}>
       {visible.map((item, index) => {
         const onOpen = () => navigate({ name: "item", id: item.id, returnTo: urlForScreen(screen) });
         const dragProps = {
-          draggable: !filter,
+          draggable: canReorder,
           onDragStart: (event: React.DragEvent) => event.dataTransfer.setData("text/plain", item.id),
           onDrop: (event: React.DragEvent) => {
+            if (!canReorder) return;
             event.preventDefault();
             store.reorderItem(list.id, event.dataTransfer.getData("text/plain"), item.id);
           },
@@ -158,10 +180,29 @@ function ListScreen({ store, screen, navigate, flash }: { store: ReturnType<type
           return <GridTile key={item.id} item={item} onOpen={onOpen} {...dragProps} />;
         }
 
-        return <ItemCard key={item.id} item={item} job={latestJob(store.db.jobs, item.id)} onOpen={onOpen} {...dragProps} onEdit={() => navigate({ name: "item", id: item.id, editing: true, returnTo: urlForScreen(screen) })} controls={<><button disabled={Boolean(filter) || index === 0} onClick={() => store.moveItem(list.id, item.id, -1)} aria-label={`Move ${item.title} up`}>↑</button><button disabled={Boolean(filter) || index === visible.length - 1} onClick={() => store.moveItem(list.id, item.id, 1)} aria-label={`Move ${item.title} down`}>↓</button><button onClick={() => store.removeFromList(list.id, item.id)}>Remove</button></>} />;
+        return <ItemCard key={item.id} item={item} job={latestJob(store.db.jobs, item.id)} onOpen={onOpen} {...dragProps} onEdit={() => navigate({ name: "item", id: item.id, editing: true, returnTo: urlForScreen(screen) })} controls={<><button disabled={!canReorder || index === 0} onClick={() => store.moveItem(list.id, item.id, -1)} aria-label={`Move ${item.title} up`}>↑</button><button disabled={!canReorder || index === visible.length - 1} onClick={() => store.moveItem(list.id, item.id, 1)} aria-label={`Move ${item.title} down`}>↓</button><button onClick={() => store.removeFromList(list.id, item.id)}>Remove</button></>} />;
       })}
     </div>}
   </section>;
+}
+
+function SortControls({ fields, selected, descending, defaultLabel, onChange }: {
+  fields: { key: string; label: string }[];
+  selected?: string;
+  descending?: boolean;
+  defaultLabel: string;
+  onChange: (sort: string | undefined, descending?: boolean) => void;
+}) {
+  return <div className="sort-controls">
+    <label>Sort by<select value={selected ?? ""} onChange={(event) => onChange(event.target.value || undefined, selected ? descending : undefined)}>
+      <option value="">{defaultLabel}</option>
+      {fields.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+    </select></label>
+    {selected && <label>Direction<select value={descending ? "desc" : "asc"} onChange={(event) => onChange(selected, event.target.value === "desc")}>
+      <option value="asc">Ascending</option>
+      <option value="desc">Descending</option>
+    </select></label>}
+  </div>;
 }
 
 function QuickAdd({ store, screen, navigate, afterSave, flash }: { store: ReturnType<typeof useListoStore>; screen: Extract<Screen, { name: "quick" }>; navigate: Navigate; afterSave: (listId: string) => void; flash: (message: string) => void }) {
@@ -360,7 +401,7 @@ function ItemCard({ item, job, onOpen, onEdit, controls, draggable, onDragStart,
   const youtubeSearch = item.type === "track" && !youtubeVideo && item.metadata.artist
     ? `https://www.youtube.com/results?search_query=${encodeURIComponent(musicQuery)}` : undefined;
   return <article className="item-card" draggable={draggable} onDragStart={onDragStart} onDragOver={(event) => draggable && event.preventDefault()} onDrop={onDrop}>
-    <div className="item-top"><div><small>{ITEM_LABELS[item.type]} · {availability(item)}</small><h2>{expanded ? item.title : <button className="title-button" onClick={onOpen}>{item.title}</button>}</h2></div>{(onEdit || controls) && <div className="actions">{onEdit && <button onClick={onEdit} aria-label={`Edit ${item.title}`}>Edit</button>}{controls}</div>}</div>
+    <div className="item-top"><div><small>{ITEM_LABELS[item.type]} · {itemAvailabilityLabel(item)}</small><h2>{expanded ? item.title : <button className="title-button" onClick={onOpen}>{item.title}</button>}</h2></div>{(onEdit || controls) && <div className="actions">{onEdit && <button onClick={onEdit} aria-label={`Edit ${item.title}`}>Edit</button>}{controls}</div>}</div>
     {job && job.status !== "completed" && <p className={`job-status job-${job.status}`}>{job.status === "queued" ? "Waiting for processing…" : job.status === "running" ? "Processing…" : `Processing failed${job.lastError ? `: ${job.lastError}` : "."}`}</p>}
     {previewUrl && item.type !== "clothing" && <UploadedImage src={previewUrl} alt={item.title} />}{item.description && item.description !== item.metadata.markdown && <p>{linkify(item.description)}</p>}<ItemContent item={item} previewUrl={previewUrl} />
     {item.metadata.markdown && <Markdown text={item.metadata.markdown} />}
@@ -445,7 +486,6 @@ function linkify(text: string) {
     : part.text);
 }
 function TagRow({ tags }: { tags: string[] }) { return tags.length ? <div className="tags">{tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null; }
-function availability(item: Item) { const { external, imported, localReference } = item.availability; if (imported && external) return "Linked + Imported"; if (imported) return "Imported"; if (external) return "Linked"; if (localReference) return "Local"; return "Stored"; }
 function formatDate(value: string) { return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(value)); }
 function readFile(file: File) { return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); }); }
 function searchable(item: Item) { return [item.title, item.metadata.title, item.metadata.artist, item.metadata.artists?.join(" "), item.description, item.tags.join(" "), item.sourceUrl, item.metadata.markdown, item.metadata.url, item.metadata.platform, item.metadata.year, item.metadata.tmdbId, item.metadata.name, item.metadata.size, item.metadata.price, item.metadata.currency, item.metadata.fileName, item.metadata.derived?.summary, ...Object.entries(item.metadata.derived?.attributes ?? {}).flatMap(([name, value]) => [name, Array.isArray(value) ? value.join(" ") : value]), ...(item.metadata.measurements ?? []).flatMap((measurement) => [measurement.name, measurement.value, measurement.unit])].join(" ").toLowerCase(); }

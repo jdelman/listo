@@ -2,11 +2,13 @@ import { ITEM_TYPES, type ItemType } from "./types";
 
 export type QuickAddKind = "quick" | ItemType;
 
+type SortParams = { sort?: string; descending?: boolean };
+
 export type Screen =
-  | { name: "lists"; tag?: string; creating?: boolean }
+  | ({ name: "lists"; tag?: string; creating?: boolean } & SortParams)
   | { name: "search"; query?: string; type?: string; listId?: string; tag?: string; offline?: boolean }
   | { name: "quick"; destinationListId?: string; kind?: QuickAddKind }
-  | { name: "list"; id: string; query?: string; editing?: boolean }
+  | ({ name: "list"; id: string; query?: string; editing?: boolean } & SortParams)
   | { name: "item"; id: string; returnTo?: string; editing?: boolean };
 
 function segment(value: string) {
@@ -33,17 +35,19 @@ function append(params: URLSearchParams, name: string, value: string | boolean |
 
 export function screenFromUrl(pathname: string, params = new URLSearchParams()): Screen {
   const parts = pathname.split("/").filter(Boolean);
+  const sort = optional(params, "sort");
+  const sortParams: SortParams = sort ? { sort, ...(params.get("direction") === "desc" && { descending: true }) } : {};
 
   if (parts[0] === "inbox" && parts.length === 1) {
-    return { name: "list", id: "inbox", query: optional(params, "q"), editing: params.get("edit") === "1" };
+    return { name: "list", id: "inbox", query: optional(params, "q"), editing: params.get("edit") === "1", ...sortParams };
   }
 
   if (parts[0] === "lists" && parts[1]) {
-    return { name: "list", id: decoded(parts[1]), query: optional(params, "q"), editing: params.get("edit") === "1" };
+    return { name: "list", id: decoded(parts[1]), query: optional(params, "q"), editing: params.get("edit") === "1", ...sortParams };
   }
 
   if ((parts.length === 0) || (parts[0] === "lists" && parts.length === 1)) {
-    return { name: "lists", tag: optional(params, "tag"), creating: params.get("new") === "1" };
+    return { name: "lists", tag: optional(params, "tag"), creating: params.get("new") === "1", ...sortParams };
   }
 
   if (parts[0] === "search" && parts.length === 1) {
@@ -111,6 +115,11 @@ export function urlForScreen(screen: Screen) {
       append(params, "from", screen.returnTo);
       append(params, "edit", screen.editing);
       break;
+  }
+
+  if ((screen.name === "list" || screen.name === "lists") && screen.sort) {
+    append(params, "sort", screen.sort);
+    if (screen.descending) append(params, "direction", "desc");
   }
 
   const query = params.toString();

@@ -18,8 +18,9 @@ test("every primary screen has a stable URL", () => {
 
 test("screen state survives a URL round trip", () => {
   const screens: Screen[] = [
-    { name: "lists", tag: "weekend", creating: true },
-    { name: "list", id: "abc", query: "blue coat", editing: true },
+    { name: "lists", tag: "weekend", creating: true, sort: "itemCount", descending: true },
+    { name: "list", id: "abc", query: "blue coat", editing: true, sort: "attribute.fabric weight" },
+    { name: "list", id: "inbox", query: "album", editing: false, sort: "updatedAt", descending: true },
     { name: "search", query: "22.5", type: "clothing", listId: "abc", tag: "vintage", offline: true },
     { name: "quick", destinationListId: "abc", kind: "movie" },
     { name: "item", id: "item-1", returnTo: "/search?q=coat&tag=wool", editing: true },

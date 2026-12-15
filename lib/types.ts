@@ -75,6 +75,15 @@ export type Item = {
   metadata: ItemMetadata;
 };
 
+export function itemAvailabilityLabel(item: Item) {
+  const { external, imported, localReference } = item.availability;
+  if (imported && external) return "Linked + Imported";
+  if (imported) return "Imported";
+  if (external) return "Linked";
+  if (localReference) return "Local";
+  return "Stored";
+}
+
 export type List = {
   metadata?: { thumbnailUrl?: string; sourceUrl?: string; spotifySnapshotId?: string; spotifyPlaylistId?: string };
   id: string;
